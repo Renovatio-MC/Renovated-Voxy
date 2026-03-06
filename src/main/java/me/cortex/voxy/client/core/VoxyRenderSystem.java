@@ -38,7 +38,6 @@ import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.lwjgl.opengl.GL11;
 
-import java.util.Arrays;
 import java.util.List;
 
 import static org.lwjgl.opengl.GL11.GL_VIEWPORT;
@@ -54,6 +53,9 @@ import static org.lwjgl.opengl.GL43.GL_SHADER_STORAGE_BUFFER;
 import static org.lwjgl.opengl.GL43C.GL_SHADER_STORAGE_BUFFER_BINDING;
 
 public class VoxyRenderSystem {
+    private static final int BUFFER_BINDING_SLOTS = 10;
+    private static final int VIEWPORT_DIMENSION_COUNT = 4;
+
     private final WorldEngine worldIn;
 
 
@@ -71,6 +73,10 @@ public class VoxyRenderSystem {
     private final ViewportSelector<?> viewportSelector;
 
     private final AbstractRenderPipeline pipeline;
+    private final int[] oldBufferBindingsScratch = new int[BUFFER_BINDING_SLOTS];
+    private final int[] viewportDimsScratch = new int[VIEWPORT_DIMENSION_COUNT];
+    private final Matrix4f projectionScratch = new Matrix4f();
+    private final Matrix4f inverseProjectionScratch = new Matrix4f();
 
     private static AbstractSectionRenderer.Factory<?,? extends IGeometryData> getRenderBackendFactory() {
         //TODO: need todo a thing where selects optimal section render based on if supports the pipeline and geometry data type
@@ -84,7 +90,7 @@ public class VoxyRenderSystem {
         System.gc();
 
         //Fking HATE EVERYTHING AAAAAAAAAAAAAAAA
-        int[] oldBufferBindings = new int[10];
+        int[] oldBufferBindings = new int[BUFFER_BINDING_SLOTS];
         for (int i = 0; i < oldBufferBindings.length; i++) {
             oldBufferBindings[i] = glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING, i);
         }
@@ -111,7 +117,9 @@ public class VoxyRenderSystem {
 
                 world.setDirtyCallback(this.nodeManager::worldEvent);
 
-                Arrays.stream(world.getMapper().getBiomeEntries()).forEach(this.modelService::addBiome);
+                for (var biomeEntry : world.getMapper().getBiomeEntries()) {
+                    this.modelService.addBiome(biomeEntry);
+                }
                 world.getMapper().setBiomeCallback(this.modelService::addBiome);
 
                 this.nodeManager.start();
@@ -180,7 +188,7 @@ public class VoxyRenderSystem {
         //var projection = ShadowMatrices.createOrthoMatrix(160, -16*300, 16*300);
         //var projection = new Matrix4f(matrices.projection());
 
-        int[] dims = new int[4];
+        int[] dims = this.viewportDimsScratch;
         glGetIntegerv(GL_VIEWPORT, dims);
 
         int width = dims[2];
@@ -197,7 +205,7 @@ public class VoxyRenderSystem {
         viewport
                 .setVanillaProjection(matrices.projection())
                 .setProjection(projection)
-                .setModelView(new Matrix4f(matrices.modelView()))
+                .setModelView(matrices.modelView())
                 .setCamera(cameraX, cameraY, cameraZ)
                 .setScreenSize(width, height)
                 .update();
@@ -221,8 +229,7 @@ public class VoxyRenderSystem {
         GPUTiming.INSTANCE.marker();//Start marker
         TimingStatistics.main.start();
 
-        //TODO: optimize
-        int[] oldBufferBindings = new int[10];
+        int[] oldBufferBindings = this.oldBufferBindingsScratch;
         for (int i = 0; i < oldBufferBindings.length; i++) {
             oldBufferBindings[i] = glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING, i);
         }
@@ -231,7 +238,7 @@ public class VoxyRenderSystem {
         int oldFB = GL11.glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
         int boundFB = oldFB;
 
-        int[] dims = new int[4];
+        int[] dims = this.viewportDimsScratch;
         glGetIntegerv(GL_VIEWPORT, dims);
 
         glViewport(0,0, viewport.width, viewport.height);
@@ -358,27 +365,26 @@ public class VoxyRenderSystem {
         }
     }
 
-    private static Matrix4f makeProjectionMatrix(float near, float far) {
+    private static Matrix4f makeProjectionMatrix(Matrix4f destination, float near, float far) {
         //TODO: use the existing projection matrix use mulLocal by the inverse of the projection and then mulLocal our projection
 
-        var projection = new Matrix4f();
         var client = Minecraft.getInstance();
         var gameRenderer = client.gameRenderer;//tickCounter.getTickDelta(true);
 
         float fov = (float)gameRenderer.getFov(gameRenderer.getMainCamera(), client.getTimer().getGameTimeDeltaPartialTick(true), true);
 
-        projection.setPerspective(fov * 0.01745329238474369f,
+        return destination.setPerspective(fov * 0.01745329238474369f,
                 (float) client.getWindow().getWidth() / (float)client.getWindow().getHeight(),
                 near, far);
-        return projection;
     }
 
     //TODO: Make a reverse z buffer
-    private static Matrix4f computeProjectionMat(Matrix4fc base) {
-        return base.mulLocal(
-                makeProjectionMatrix(0.05f, Minecraft.getInstance().gameRenderer.getDepthFar()).invert(),
-                new Matrix4f()
-        ).mulLocal(makeProjectionMatrix(VoxyClient.getOcclusionDebugState()<=1?16f:0.1f, 16*3000));
+    private Matrix4f computeProjectionMat(Matrix4fc base) {
+        makeProjectionMatrix(this.projectionScratch, 0.05f, Minecraft.getInstance().gameRenderer.getDepthFar());
+        this.projectionScratch.invert(this.inverseProjectionScratch);
+        this.projectionScratch.set(base).mulLocal(this.inverseProjectionScratch);
+        makeProjectionMatrix(this.inverseProjectionScratch, VoxyClient.getOcclusionDebugState()<=1?16f:0.1f, 16*3000);
+        return this.projectionScratch.mulLocal(this.inverseProjectionScratch);
     }
 
     private boolean frexStillHasWork() {

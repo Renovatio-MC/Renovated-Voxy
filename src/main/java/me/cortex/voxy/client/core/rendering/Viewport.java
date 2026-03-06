@@ -63,13 +63,13 @@ public abstract class Viewport <A extends Viewport<A>> {
         return (A) this;
     }
 
-    public A setProjection(Matrix4f projection) {
-        this.projection = projection;
+    public A setProjection(Matrix4fc projection) {
+        this.projection.set(projection);
         return (A) this;
     }
 
-    public A setModelView(Matrix4f modelView) {
-        this.modelView = modelView;
+    public A setModelView(Matrix4fc modelView) {
+        this.modelView.set(modelView);
         return (A) this;
     }
 

@@ -40,6 +40,8 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
     private final DepthFramebuffer fb = new DepthFramebuffer(GL_DEPTH24_STENCIL8);
 
     private final FullscreenBlit finalBlit;
+    private final Matrix4f inverseMVPScratch = new Matrix4f();
+    private final Matrix4f depthBlitTransformScratch = new Matrix4f();
 
     private final Shader ssaoCompute = Shader.make()
             .add(ShaderType.COMPUTE, "voxy:post/ssao.comp")
@@ -86,7 +88,7 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
             long ptr = stack.nmalloc(4*4*4);
             viewport.MVP.getToAddress(ptr);
             nglUniformMatrix4fv(3, 1, false, ptr);//MVP
-            viewport.MVP.invert(new Matrix4f()).getToAddress(ptr);
+            viewport.MVP.invert(this.inverseMVPScratch).getToAddress(ptr);
             nglUniformMatrix4fv(4, 1, false, ptr);//invMVP
         }
 
@@ -110,7 +112,7 @@ public class NormalRenderPipeline extends AbstractRenderPipeline {
 
         glEnable(GL_BLEND);
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        AbstractRenderPipeline.transformBlitDepth(this.finalBlit, this.fb.getDepthTex().id, sourceFrameBuffer, viewport, new Matrix4f(viewport.vanillaProjection).mul(viewport.modelView));
+        AbstractRenderPipeline.transformBlitDepth(this.finalBlit, this.fb.getDepthTex().id, sourceFrameBuffer, viewport, this.depthBlitTransformScratch.set(viewport.vanillaProjection).mul(viewport.modelView));
         glDisable(GL_BLEND);
         //glBlitNamedFramebuffer(this.fbSSAO.id, sourceFrameBuffer, 0,0, viewport.width, viewport.height, 0,0, viewport.width, viewport.height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     }
